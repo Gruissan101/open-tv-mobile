@@ -25,13 +25,37 @@ class _PlayerState extends State<Player> {
   late final GlobalKey<VideoState> key = GlobalKey<VideoState>();
   bool exiting = false;
   bool fill = false;
+  bool pipSupported = false;
+  bool isInPiP = false;
   List<StreamSubscription> subscriptions = [];
+  static const platform = MethodChannel('dev.fredol.open_tv/pip');
 
   @override
   void initState() {
     super.initState();
     mk.MediaKit.ensureInitialized();
+    checkPiPSupport();
     initAsync();
+  }
+
+  Future<void> checkPiPSupport() async {
+    try {
+      final supported = await platform.invokeMethod<bool>('isPiPSupported') ?? false;
+      setState(() {
+        pipSupported = supported;
+      });
+      
+      platform.setMethodCallHandler((call) async {
+        if (call.method == 'onPiPModeChanged') {
+          final inPiP = call.arguments as bool;
+          setState(() {
+            isInPiP = inPiP;
+          });
+        }
+      });
+    } on PlatformException catch (e) {
+      debugPrint('Failed to check PiP support: ${e.message}');
+    }
   }
 
   Future<void> initAsync() async {
@@ -187,7 +211,26 @@ class _PlayerState extends State<Player> {
     });
   }
 
+  Future<void> enterPiP() async {
+    try {
+      await platform.invokeMethod('enterPiP');
+    } on PlatformException catch (e) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('PiP error: ${e.message}')),
+      );
+    }
+  }
+
   MaterialVideoControlsThemeData getThemeData(BuildContext context) {
+    // If in PiP mode, return minimal controls with no buttons or seek bar
+    if (isInPiP) {
+      return MaterialVideoControlsThemeData(
+          displaySeekBar: false,
+          displayPlayButton: false,
+          topButtonBar: [],
+          bottomButtonBar: []);
+    }
+
     return MaterialVideoControlsThemeData(
         speedUpOnLongPress: false,
         seekOnDoubleTap: widget.channel.mediaType != MediaType.livestream,
@@ -224,6 +267,16 @@ class _PlayerState extends State<Player> {
                 color: Colors.white, size: 32),
             onPressed: toggleZoom,
           ),
+          if (pipSupported) ...[
+            SizedBox(
+              width: 20,
+            ),
+            IconButton(
+              icon: Icon(Icons.picture_in_picture_alt,
+                  color: Colors.white, size: 32),
+              onPressed: enterPiP,
+            ),
+          ],
         ]);
   }
 }
